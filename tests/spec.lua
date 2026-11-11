@@ -1,6 +1,6 @@
 -- Loads the plugin under nvim --clean and checks the public surface. A real
 -- UI hop between servers cannot happen here (no --remote-ui client) -- that
--- is a live check, see CLAUDE.md.
+-- is a live check, see AGENTS.md.
 local repo = vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(debug.getinfo(1, "S").source:sub(2))))
 vim.opt.rtp:prepend(repo)
 
@@ -282,7 +282,7 @@ end
 -- The :q/:qa habit block. setup() above ran outside a server (v:servername is
 -- not in the servers dir), so it must have installed nothing -- then install
 -- it by hand and check the three behaviours. The bang paths really quit and
--- so cannot be exercised here; they are covered live (see CLAUDE.md).
+-- so cannot be exercised here; they are covered live (see AGENTS.md).
 do
     check("habit not installed outside an nt server", vim.api.nvim_get_commands({}).NtQ == nil)
 

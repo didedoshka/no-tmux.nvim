@@ -33,6 +33,5 @@ lazy.nvim. Extracted from the nvim config's `plugin/` 2026-08-06.
 ## Style & workflow
 - 4-space indent, double quotes, ~100 cols; formatting via lua_ls/EmmyLuaCodeStyle
   (`.luarc.json`), no stylua.
-- Commit each verified change without asking (`area: lowercase summary`,
-  `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`). Never rewrite history — no
+- Commit each verified change without asking (`area: lowercase summary`). Never rewrite history — no
   amend, rebase, or reset past a commit; fix forward with a new commit.
