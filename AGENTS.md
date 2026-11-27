@@ -19,8 +19,6 @@ lazy.nvim. Extracted from the nvim config's `plugin/` 2026-08-06.
   liter only via `package.loaded` (the guard must never be what loads it).
 - `setup()` must re-run cleanly: commands replace themselves, the quitguard augroup clears,
   the sentinel buffer is reused via `vim.g`.
-- `:connect` %-expands its argument and every socket name contains `%` — every hop goes
-  through `fnameescape` (E499 otherwise, measured live).
 
 ## Verify
 - `tests/run.sh` — `lua-language-server --check` (baseline **0 problems**; run from repo

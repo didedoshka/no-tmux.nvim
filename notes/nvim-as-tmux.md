@@ -76,9 +76,8 @@ per-session var ever matters, the attach wrapper can push it before attaching:
 
 - `plugin/server.lua`: pins SSH_AUTH_SOCK to the symlink; `:Restart` =
   mksession (terminals excluded) + `:restart source`; `:Connect` = pick
-  another project server from `stdpath("cache")/servers` and hop.
-- fish: `nt [dir]` starts (detached, socket at
-  `~/.cache/nvim/servers/<path with / as %>`) and/or attaches with
+  another project server and hop.
+- fish: `nt [dir]` starts a detached server and/or attaches with
   `--remote-ui`; `nt --ls` lists servers with liveness. Detach: `:detach` or
   just kill the ssh.
 - `<leader>m` still runs plain `:restart` (loses layout); switch it to
@@ -103,9 +102,6 @@ survives disconnects, unlike a raw ssh shell), then `nt <dir>` hops onward.
   the target server, then swings the host's UI there with
   `nvim --server $NVIM --remote-expr "execute('connect <sock>')"` (verified
   live: the UI count moves from one server to the other).
-- Trap, measured: `:connect` %-expands its argument, and every socket name
-  contains `%` — without `fnameescape` the hop dies with E499. `:Connect` had
-  this bug for every real socket; all paths now go through fnameescape.
 - `:FzfConnect` — fzf_exec picker over the other servers; `:Connect`
   (vim.ui.select) kept as the plain fallback. No keymaps by design.
 

@@ -3,15 +3,18 @@
 local M = {}
 
 local function servers_dir()
-    return vim.fs.joinpath(vim.fn.stdpath("cache"), "servers")
+    return vim.fs.joinpath(vim.fn.stdpath("cache"), "no-tmux")
 end
 
--- socket names are the project path, / encoded as %
-local function decode(name)
-    return (name:gsub("%%", "/"))
-end
-local function encode(label)
-    return (label:gsub("/", "%%"))
+local function project_label(socket)
+    local prefix = socket:match("^(.*)%.sock$")
+    local file = prefix and io.open(prefix .. ".project", "rb")
+    if not file then
+        return nil
+    end
+    local label = file:read("*a")
+    file:close()
+    return label ~= "" and label or nil
 end
 
 local function other_servers()
@@ -19,10 +22,21 @@ local function other_servers()
     for name in vim.fs.dir(servers_dir()) do
         local path = vim.fs.joinpath(servers_dir(), name)
         if path ~= vim.v.servername then
-            table.insert(servers, { path = path, label = decode(name) })
+            local label = project_label(path)
+            if label then
+                table.insert(servers, { path = path, label = label })
+            end
         end
     end
     return servers
+end
+
+local function find_socket(label)
+    for _, server in ipairs(other_servers()) do
+        if server.label == label then
+            return server.path
+        end
+    end
 end
 
 -- nil when this instance's socket does not live in the servers dir (a server
@@ -32,7 +46,7 @@ local function current_label()
     if vim.fs.dirname(name) ~= servers_dir() then
         return nil
     end
-    return decode(vim.fs.basename(name))
+    return project_label(name)
 end
 
 -- true only in a server `nt` started, which is the one place where quitting is
@@ -64,8 +78,6 @@ local function detach_uis(path, then_cb)
     end
 end
 
--- :connect %-expands its argument, and every socket name contains % --
--- fnameescape or the hop dies with E499 (verified live).
 local function hop(path)
     detach_uis(path, function()
         vim.cmd("connect " .. vim.fn.fnameescape(path))
@@ -90,26 +102,21 @@ local function poll(tries, cond, ok, fail)
     end)
 end
 
--- A pinned server with no socket: start it the way `nt` would -- detached,
--- `env -u NVIM` (the flatten-guest trap, same as restart_other), cwd = the
--- label, which is the project path -- then hop once the socket appears.
-local function start_and_hop(label, path)
+local function start_and_hop(label)
     if vim.fn.isdirectory(label) == 0 then
         vim.notify(label .. ": directory gone, cannot start", vim.log.levels.WARN)
         return
     end
-    local cmd = { "env", "-u", "NVIM", "nvim", "--headless", "--listen", path }
-    local spawned, job = pcall(vim.fn.jobstart, cmd, { cwd = label, detach = true })
-    if not spawned or job <= 0 then
-        return vim.notify(label .. ": server did not spawn", vim.log.levels.WARN)
-    end
+    local launcher = vim.api.nvim_get_runtime_file("bin/nt-server", false)[1]
     vim.notify("starting server for " .. label)
-    poll(50, function()
-        return vim.uv.fs_stat(path) ~= nil
-    end, function()
-        hop(path)
-    end, function()
-        vim.notify(label .. ": server did not come up", vim.log.levels.WARN)
+    vim.system({ launcher, label }, { text = true }, function(result)
+        vim.schedule(function()
+            if result.code == 0 then
+                hop(vim.trim(result.stdout))
+            else
+                vim.notify(vim.trim(result.stderr), vim.log.levels.WARN)
+            end
+        end)
     end)
 end
 
@@ -137,7 +144,7 @@ function M.restart_other(s, done)
         return done(s.label .. ": dead socket, skipped")
     end
     local sess = vim.fs.joinpath(vim.fn.stdpath("state"),
-        "restart-session-" .. encode(s.label) .. ".vim")
+        "restart-session-" .. vim.fs.basename(s.path) .. ".vim")
     local saved, info = pcall(vim.rpcrequest, chan, "nvim_exec_lua", SAVE_AND_DESCRIBE, { sess })
     if not saved then
         pcall(vim.fn.chanclose, chan)
@@ -167,8 +174,6 @@ function M.restart_other(s, done)
             if not reachable or chan2 == 0 then
                 return done(s.label .. ": respawned but unreachable")
             end
-            -- the session name is label-derived and contains % -- fnameescape
-            -- or :source dies with E499, same trap as :connect
             vim.rpcnotify(chan2, "nvim_command", "source " .. vim.fn.fnameescape(sess))
             pcall(vim.fn.chanclose, chan2)
             done(nil)
@@ -188,7 +193,10 @@ end
 -- so the picker's reload no longer lists it. Returns the picker's footer.
 local BUSY_EXPR = [[luaeval("require('no-tmux.quitguard').busy()")]]
 local function kill(label)
-    local path = vim.fs.joinpath(servers_dir(), encode(label))
+    local path = find_socket(label)
+    if not path then
+        return label .. ": server is down"
+    end
     local lines = { ("kill server %s?"):format(label) }
     local busy = vim.system({ "nvim", "-u", "NONE", "--server", path, "--remote-expr", BUSY_EXPR },
         { text = true, timeout = 1000 }):wait()
@@ -221,8 +229,9 @@ M.source = {
     prompt = "servers> ",
     list = function()
         local pins = require("fzf-pin.store").load("servers")
+        local servers = other_servers()
         local live = {}
-        for _, s in ipairs(other_servers()) do
+        for _, s in ipairs(servers) do
             live[s.label] = true
         end
         local cur = current_label()
@@ -240,7 +249,7 @@ M.source = {
         if cur and not pinned[cur] then
             table.insert(items, { label = cur .. "  (this)", data = cur })
         end
-        for _, s in ipairs(other_servers()) do
+        for _, s in ipairs(servers) do
             if not pinned[s.label] then
                 table.insert(items, { label = s.label, data = s.label })
             end
@@ -251,12 +260,12 @@ M.source = {
         if item.data == current_label() then
             return
         end
-        local path = vim.fs.joinpath(servers_dir(), encode(item.data))
-        if not vim.uv.fs_stat(path) then
-            start_and_hop(item.data, path)
-            return
+        local path = find_socket(item.data)
+        if path then
+            hop(path)
+        else
+            start_and_hop(item.data)
         end
-        hop(path)
     end,
     -- what pin and unpin return is the picker's footer: the window stays up
     pin = function(char, item)

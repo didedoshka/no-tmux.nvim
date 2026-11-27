@@ -47,7 +47,7 @@ if [[ "$what" == "all" || "$what" == "spec" ]]; then
     echo "== spec (nvim --clean)"
     echo "  fzf-pin: $FZF_PIN_DIR"
     # sandboxed cache and state: the spec fabricates sockets in
-    # stdpath("cache")/servers and pins through the fzf-pin store in
+    # stdpath("cache")/no-tmux and pins through the fzf-pin store in
     # stdpath("state") -- it must never see (or write) the real ones
     cache="$(mktemp -d)"
     XDG_CACHE_HOME="$cache" XDG_STATE_HOME="$cache/state" \

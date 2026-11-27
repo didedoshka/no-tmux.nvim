@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # End-to-end against real detached headless servers, HOME and every XDG dir
-# sandboxed under a mktemp tree -- offline, and the real ~/.cache/nvim/servers
+# sandboxed under a mktemp tree -- offline, and the real server directory
 # is never touched. Covers what spec.lua cannot:
 #   - the SSH_AUTH_SOCK pin at server startup, and that terminal jobs
 #     spawned later inherit it
 #   - the pin staying out of the way when ~/.ssh/no-tmux-agent.sock is absent
-#   - :Connect excluding the server's own socket and decoding labels
+#   - :Connect excluding the server's own socket and listing project roots
 #   - quitguard against a real :qa (blocked while a terminal is busy) and
 #     :qa! (kills, and logs to state/killed-jobs.txt)
 #   - nt's agent link refresh (fish), only from a real login with a live agent
@@ -17,7 +17,7 @@
 set -uo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tmp="$(mktemp -d)"
+tmp="$(realpath "$(mktemp -d)")"
 pids=()
 cleanup() {
     for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null; done
@@ -31,6 +31,15 @@ fail() { echo "  FAIL  $1"; failed=$((failed + 1)); }
 # check <name> <got> <want>
 check() {
     if [[ "$2" == "$3" ]]; then ok "$1"; else fail "$1 (got '$2', want '$3')"; fi
+}
+
+# Register a fixture for a server started with --clean and a custom argv.
+project_socket() {
+    local dir="$1/cache/nvim/no-tmux" label="$2" digest
+    mkdir -p "$dir"
+    digest="$(printf %s "$label" | sha256sum)"
+    printf %s "$label" > "$dir/${digest:0:24}.project"
+    printf '%s\n' "$dir/${digest:0:24}.sock"
 }
 
 # start_server <home> <sock> -- detached headless server running the plugin.
@@ -60,7 +69,7 @@ rlua() { rexpr "$1" "luaeval('dofile(_A)', '$2')" >/dev/null; }
 home_a="$tmp/a"
 mkdir -p "$home_a/.ssh"
 touch "$home_a/.ssh/no-tmux-agent.sock"     # production is a symlink; stats the same
-sock_a="$home_a/cache/nvim/servers/%proj%a"
+sock_a="$(project_socket "$home_a" /proj/a)"
 export SSH_AUTH_SOCK="$tmp/stale-agent.sock"
 start_server "$home_a" "$sock_a"
 
@@ -82,8 +91,8 @@ for _ in $(seq 50); do [[ -s "$tmp/term-env" ]] && break; sleep 0.1; done
 check "terminal job inherits the pin" "$(cat "$tmp/term-env" 2>/dev/null)" \
     "$home_a/.ssh/no-tmux-agent.sock"
 
-# --- :Connect: own socket excluded, % decoded ---------------------------------
-touch "$home_a/cache/nvim/servers/%data%project%x"
+# --- :Connect: own socket excluded, project root displayed --------------------
+touch "$(project_socket "$home_a" /data/project/x)"
 cat > "$tmp/connect.lua" <<EOF
 local items
 vim.ui.select = function(list, _, on_choice)
@@ -101,7 +110,7 @@ f:close()
 return 1
 EOF
 rlua "$sock_a" "$tmp/connect.lua"
-check ":Connect lists others only, decoded" \
+check ":Connect lists only other project roots" \
     "$(cat "$tmp/connect-labels" 2>/dev/null)" "/data/project/x"
 
 # --- quitguard against a real :qa ---------------------------------------------
@@ -148,7 +157,7 @@ fi
 # the same socket (same argv) -- that respawn is not in $pids, kill it by hand.
 home_r="$tmp/r"
 mkdir -p "$home_r"
-sock_r="$home_r/cache/nvim/servers/%proj%r"
+sock_r="$(project_socket "$home_r" /proj/r)"
 start_server "$home_r" "$sock_r"
 if [[ "$(rexpr "$sock_r" 'exists(":restart")')" != "2" ]]; then
     ok "no :restart on this nvim -- restart guard exemption skipped"
@@ -187,7 +196,7 @@ fi
 # --- server B: no ~/.ssh/no-tmux-agent.sock -> env left alone -----------------------
 home_b="$tmp/b"
 mkdir -p "$home_b"
-sock_b="$home_b/cache/nvim/servers/%proj%b"
+sock_b="$(project_socket "$home_b" /proj/b)"
 export SSH_AUTH_SOCK="$tmp/original-agent.sock"
 start_server "$home_b" "$sock_b"
 check "SSH_AUTH_SOCK untouched without the symlink" \
@@ -202,7 +211,7 @@ nvim --server "$sock_b" --remote-send ':qa!<CR>' 2>/dev/null
 home_c="$tmp/c"
 mkdir -p "$home_c/.ssh"
 ln -s "$tmp/gone-session-agent.sock" "$home_c/.ssh/no-tmux-agent.sock"
-sock_c="$home_c/cache/nvim/servers/%proj%c"
+sock_c="$(project_socket "$home_c" /proj/c)"
 export SSH_AUTH_SOCK="$tmp/stale-agent.sock"
 start_server "$home_c" "$sock_c"
 
@@ -232,8 +241,8 @@ nvim --server "$sock_c" --remote-send ':qa!<CR>' 2>/dev/null
 # back. The done callback reports into a file.
 home_d="$tmp/d"
 mkdir -p "$home_d"
-sock_d="$home_d/cache/nvim/servers/%proj%d"
-sock_e="$home_d/cache/nvim/servers/%proj%e"
+sock_d="$(project_socket "$home_d" /proj/d)"
+sock_e="$(project_socket "$home_d" /proj/e)"
 start_server "$home_d" "$sock_d"
 start_server "$home_d" "$sock_e"
 
@@ -281,8 +290,8 @@ nvim --server "$sock_d" --remote-send ':qa!<CR>' 2>/dev/null
 : "${FZF_PIN_DIR:?run via tests/run.sh e2e, which finds fzf-pin}"
 home_g="$tmp/g"
 mkdir -p "$home_g"
-sock_g="$home_g/cache/nvim/servers/%proj%g"
-sock_h="$home_g/cache/nvim/servers/%proj%h"
+sock_g="$(project_socket "$home_g" /proj/g)"
+sock_h="$(project_socket "$home_g" /proj/h)"
 start_server "$home_g" "$sock_g"
 start_server "$home_g" "$sock_h"
 cat > "$tmp/busy-h.lua" <<EOF
@@ -339,15 +348,16 @@ nvim --server "$sock_g" --remote-send ':qa!<CR>' 2>/dev/null
 # Any live unix socket passes test -S, so a server socket stands in for the
 # agent. The sandboxed fish never reads the real config (-N).
 if command -v fish >/dev/null; then
+    fish_bin="$(fish -N -c 'status fish-path')"
     home_f="$tmp/f"
     mkdir -p "$home_f"
-    agent="$home_f/cache/nvim/servers/%agent"
+    agent="$home_f/agent.sock"
     start_server "$home_f" "$agent"
     link="$home_f/.ssh/no-tmux-agent.sock"
     # link_agent <SSH_AUTH_SOCK> [NVIM] -- run the helper in a sandboxed fish
     link_agent() {
         env -u NVIM HOME="$home_f" SSH_AUTH_SOCK="$1" ${2:+NVIM="$2"} \
-            fish -N -c "source '$repo/fish/nt.fish'; __nt_link_agent"
+            "$fish_bin" -N -c 'source "$argv[1]/fish/nt.fish"; __nt_link_agent' -- "$repo"
     }
 
     link_agent "$tmp/no-such-agent.sock"
@@ -360,7 +370,7 @@ if command -v fish >/dev/null; then
     # and neither must a live one -- that terminal's login is not the newest
     link_agent "$tmp/stale-agent.sock" "$agent"
     check "stale :terminal leaves the link" "$(readlink "$link")" "$agent"
-    agent2="$home_f/cache/nvim/servers/%agent2"
+    agent2="$home_f/agent2.sock"
     start_server "$home_f" "$agent2"
     link_agent "$agent2" "$agent"
     check "live :terminal leaves the link" "$(readlink "$link")" "$agent"
@@ -369,6 +379,48 @@ if command -v fish >/dev/null; then
     check "the link never points at itself" "$(readlink "$link")" "$agent"
     link_agent "$agent2"
     check "a newer login repoints the link" "$(readlink "$link")" "$agent2"
+
+    nt_env=(env -u NVIM -u SSH_AUTH_SOCK XDG_CONFIG_HOME="$home_f/config"
+        XDG_CACHE_HOME="$home_f/cache" XDG_DATA_HOME="$home_f/data" XDG_STATE_HOME="$home_f/state")
+    mkdir -p "$home_f/config/nvim"
+    cat > "$home_f/config/nvim/init.lua" <<EOF
+vim.opt.rtp:prepend([[$repo]])
+require("no-tmux").setup()
+vim.fn.writefile({ vim.fn.getcwd() }, [[$tmp/started-projects]], "a")
+EOF
+    project="$tmp/a project with a long path containing % and 'quotes'/2026/tasks/group05/serializable_snapshot_isolation"
+    other="$tmp/other/serializable_snapshot_isolation"
+    mkdir -p "$project" "$other"
+    ln -s "$project" "$tmp/alias"
+    launch=("${nt_env[@]}" "$repo/bin/nt-server")
+    "${launch[@]}" "$project" > "$tmp/address" &
+    first=$!
+    "${launch[@]}" "$tmp/alias" > "$tmp/alias-address" &
+    second=$!
+    wait "$first" && wait "$second" || fail "concurrent launches"
+    address="$(cat "$tmp/address")"
+    check "an alias reuses the canonical project's socket" "$(cat "$tmp/alias-address")" "$address"
+    hash_name='^[0-9a-f]{24}\.sock$'
+    check "a long project has a hash socket" "$([[ ${address##*/} =~ $hash_name ]] && echo yes)" yes
+    check "the server starts in the long project" "$(rexpr "$address" 'getcwd()')" "$project"
+    check "concurrent launches start one process" "$(cat "$tmp/started-projects")" "$project"
+    second_address="$("${launch[@]}" "$other")"
+    check "a short project has a hash socket" "$([[ ${second_address##*/} =~ $hash_name ]] && echo yes)" yes
+    check "distinct projects with the same basename get separate sockets" \
+        "$([[ $address != "$second_address" ]] && echo yes)" yes
+    rexpr "$address" 'execute("cd ..")' >/dev/null
+    list=("${nt_env[@]}" "$fish_bin" -N -c 'source "$argv[1]/fish/nt.fish"; nt --ls' -- "$repo")
+    check "nt --ls keeps the original project names after :cd" \
+        "$("${list[@]}" | sort)" "$(printf '%s\n' "$project" "$other" | sort)"
+    nvim --server "$address" --remote-send ':qa!<CR>' 2>/dev/null
+    for _ in $(seq 50); do
+        [[ ! -S $address ]] && break
+        sleep 0.1
+    done
+    kill -KILL "$(rexpr "$second_address" 'getpid()')"
+    check "nt --ls names and prunes the dead socket" "$("${list[@]}")" "$other (dead, removed)"
+    listed="$("${list[@]}")" || fail "nt --ls did not exit cleanly"
+    check "nt --ls ignores metadata after shutdown" "$listed" ""
 else
     echo "  skip  fish: not installed"
 fi

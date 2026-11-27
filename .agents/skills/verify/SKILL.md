@@ -29,7 +29,7 @@ tests/run.sh e2e      # tests/e2e.sh; ~5s, so not part of "all"
 ```
 
 Starts real detached `--listen` servers with `HOME` and every XDG dir
-sandboxed under a mktemp tree (the real `~/.cache/nvim/servers` is never
+sandboxed under a mktemp tree (the real server directory is never
 touched): the SSH_AUTH_SOCK pin at startup and its inheritance by terminal
 jobs, nt's agent link refresh under a sandboxed `fish -N`, `:Connect`
 excluding the server's own socket, and quitguard against a real `:qa` /
@@ -47,10 +47,7 @@ check by hand:
 - **a real hop**: needs two live servers and a `--remote-ui` client. Verify
   with `--remote-expr 'len(nvim_list_uis())'` on both sides before claiming a
   hop works — a hop that "returned" can still have left zero UIs attached.
-- **`:Connect` escaping**: every socket name contains `%`; a path that avoids
-  `fnameescape` is E499 in a live client even though the spec passes.
-- **the fish half** (`nt`, `nt --ls`): e2e covers only `__nt_link_agent`; the rest is untested.
-  Exercise from a real shell; the iTerm ssh line additionally needs an ssh session.
+- **the fish half**: exercise `nt` from a real shell; the iTerm ssh line additionally needs an ssh session.
 - **SSH_AUTH_SOCK against a real agent**: e2e proves the pin mechanics; that
   `ssh -A` actually authenticates from a terminal buffer in a server that
   outlived its original ssh session still needs a human.

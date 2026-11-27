@@ -41,8 +41,8 @@ fish half: put `fish/` on fish's function path, in config.fish —
 One verb and one flag, not subcommands: attaching is the whole daily surface, and `--ls` is
 rare. Nothing else is planned.
 
-Sockets live at `~/.cache/nvim/servers/`, named by absolute project path with `/` encoded
-as `%`.
+Sockets live in `stdpath("cache")/no-tmux/`. Each name uses the first 24 hex digits of
+the canonical project path’s SHA-256 hash. The adjacent `.project` file holds the full path.
 
 One UI per server, always: nvim sizes the shared grid to the *smallest* attached UI, so a
 stale client — dead ssh, forgotten window — shrinks every later one (measured: three
@@ -92,10 +92,6 @@ login immediately becomes a UI client.
 
 Hops detach the target's UIs first, same one-UI-per-server rule as `nt` (the hop targets
 are always *other* servers, so this never closes the hopping UI itself).
-
-Trap, measured: `:connect` %-expands its argument, and every socket name contains `%` — all
-hops go through `fnameescape` (E499 otherwise). The same expansion bites `-S` and `:source`,
-so `:RestartAll`'s label-derived session names are `fnameescape`d too.
 
 `:RestartAll` restarts the other servers first, in parallel, then this one via `:Restart`.
 The others have no UI attached, and `:restart` without a UI leaves a dangling server

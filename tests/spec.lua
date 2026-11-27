@@ -184,13 +184,17 @@ do
     vim.fn.delete(home, "rf")
 end
 
--- :Connect: warns when the socket dir holds nothing else, and labels decode
--- % back to /. run.sh sandboxes XDG_CACHE_HOME, so the real servers are
--- never listed here. Self-exclusion and the actual hop need live servers --
--- that is e2e.sh territory.
-if vim.fn.exists(":connect") == 2 then
-    local dir = vim.fs.joinpath(vim.fn.stdpath("cache"), "servers")
+local function fake_server(label)
+    local dir = vim.fs.joinpath(vim.fn.stdpath("cache"), "no-tmux")
+    local prefix = vim.fs.joinpath(dir, vim.fn.sha256(label):sub(1, 24))
+    vim.fn.mkdir(dir, "p")
+    vim.fn.writefile({ label }, prefix .. ".project", "b")
+    vim.fn.writefile({}, prefix .. ".sock")
+    return prefix .. ".sock"
+end
 
+-- :Connect lists the original project roots in the sandboxed cache.
+if vim.fn.exists(":connect") == 2 then
     local notified
     local saved_notify = vim.notify
     ---@diagnostic disable-next-line: duplicate-set-field
@@ -201,8 +205,7 @@ if vim.fn.exists(":connect") == 2 then
     vim.notify = saved_notify
     check(":Connect warns with no other servers", notified == "no other servers")
 
-    vim.fn.mkdir(dir, "p")
-    vim.fn.writefile({}, vim.fs.joinpath(dir, "%data%project%x"))
+    fake_server("/data/project/x")
     local items
     local saved_select = vim.ui.select
     ---@diagnostic disable-next-line: duplicate-set-field
@@ -213,7 +216,7 @@ if vim.fn.exists(":connect") == 2 then
     vim.cmd("Connect")
     vim.ui.select = saved_select
     check(":Connect lists the socket", items ~= nil and #items == 1)
-    check(":Connect decodes % to / in the label",
+    check(":Connect shows the project path",
         items ~= nil and items[1] ~= nil and items[1].label == "/data/project/x")
 end
 
@@ -226,9 +229,7 @@ do
     local store = require("fzf-pin.store")
     local source = require("no-tmux.server").source
 
-    local dir = vim.fs.joinpath(vim.fn.stdpath("cache"), "servers")
-    vim.fn.mkdir(dir, "p")
-    vim.fn.writefile({}, vim.fs.joinpath(dir, "%data%project%x"))
+    local socket = fake_server("/data/project/x")
 
     store.save("servers", { e = "/data/project/gone" })
     local items = source.list()
@@ -276,7 +277,7 @@ do
     -- nobody to ask, so nothing happens here (the kill itself is e2e)
     check("source: an unconfirmed kill leaves the server",
         source.unpin({ data = "/data/project/x" }) == nil
-            and vim.uv.fs_stat(vim.fs.joinpath(dir, "%data%project%x")) ~= nil)
+            and vim.uv.fs_stat(socket) ~= nil)
 end
 
 -- The :q/:qa habit block. setup() above ran outside a server (v:servername is

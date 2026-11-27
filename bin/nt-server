@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Print the listening socket for a project, or list the projects with sockets.
+set -euo pipefail
+
+servers=${XDG_CACHE_HOME:-$HOME/.cache}/${NVIM_APPNAME:-nvim}/no-tmux
+
+listening() {
+    nvim --server "$1" --remote-expr 1 >/dev/null 2>&1
+}
+
+if [[ $1 == --ls ]]; then
+    for sock in "$servers"/*.sock; do
+        project_file=${sock%.sock}.project
+        [[ -S $sock && -f $project_file ]] || continue
+        (
+            flock 9
+            [[ -S $sock ]] || exit 0
+            cat <&9
+            if listening "$sock"; then
+                printf '\n'
+            else
+                rm -f -- "$sock"
+                printf ' (dead, removed)\n'
+            fi
+        ) 9<"$project_file"
+    done
+    exit 0
+fi
+
+CDPATH= cd -P -- "$1"
+digest=$(printf %s "$PWD" | sha256sum)
+prefix=$servers/${digest:0:24}
+sock=$prefix.sock
+mkdir -p -- "$servers"
+
+# Keep the root across :cd and restarts. Lock that same file so concurrent
+# launches and --ls cannot unlink a socket another launcher just bound.
+exec 9>>"$prefix.project"
+flock 9
+if [[ ! -s $prefix.project ]]; then
+    printf %s "$PWD" >&9
+elif ! printf %s "$PWD" | cmp -s - "$prefix.project"; then
+    echo "nt: socket $sock belongs to a different project" >&2
+    exit 1
+fi
+
+if [[ ! -S $sock ]] || ! listening "$sock"; then
+    rm -f -- "$sock"
+    # A server spawned in :terminal must not inherit the host's $NVIM.
+    setsid env -u NVIM nvim --headless --listen "$sock" 9>&- </dev/null >/dev/null 2>&1 &
+    for ((i = 0; i < 50; i++)); do
+        [[ -S $sock ]] && break
+        sleep 0.1
+    done
+    if [[ ! -S $sock ]]; then
+        echo "nt: server for $PWD did not come up" >&2
+        exit 1
+    fi
+fi
+printf '%s\n' "$sock"
