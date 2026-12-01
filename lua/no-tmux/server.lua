@@ -55,6 +55,21 @@ function M.is_nt_server()
     return current_label() ~= nil
 end
 
+local function set_server_priority()
+    local pid = vim.fn.getpid()
+    -- Arm reset-on-fork before raising the editor's priority. A replacement server
+    -- starts at nice 0 just like any other child and sets its own priority here.
+    local ok, output = pcall(vim.fn.system, { "chrt", "--other", "--reset-on-fork", "--pid", "0", tostring(pid) })
+    if not ok or vim.v.shell_error ~= 0 then
+        vim.notify("no-tmux: cannot set reset-on-fork: " .. vim.trim(output), vim.log.levels.WARN)
+        return
+    end
+    local _, err = vim.uv.os_setpriority(pid, -10)
+    if err then
+        vim.notify("no-tmux: cannot set server niceness to -10: " .. err, vim.log.levels.WARN)
+    end
+end
+
 -- One UI per server (tmux attach -d): detach whatever is attached to the
 -- target before swinging ours there -- nvim sizes the shared grid to the
 -- smallest attached UI, so a stale client clamps every later one. The
@@ -298,6 +313,10 @@ M.source = {
 }
 
 function M.setup()
+    if vim.fn.has("linux") == 1 and M.is_nt_server() then
+        set_server_priority()
+    end
+
     -- nt (fish/nt.fish) repoints ~/.ssh/no-tmux-agent.sock at every ssh login
     -- it runs in; pinning the env to that stable path keeps ssh -A working in
     -- every terminal buffer however old the server is (tmux did this with

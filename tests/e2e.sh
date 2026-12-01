@@ -65,6 +65,22 @@ rexpr() { nvim --server "$1" --remote-expr "$2" 2>/dev/null; }
 # run a lua file inside the server; the file must end with `return 1`
 rlua() { rexpr "$1" "luaeval('dofile(_A)', '$2')" >/dev/null; }
 
+# A server started from another server begins at nice 0, including on :RestartAll.
+check_server_priority() {
+    local sock="$1" label="$2"
+    if (renice --priority -10 -p "$BASHPID" >/dev/null 2>&1); then
+        # A replacement can accept RPC before its startup commands have finished.
+        for _ in $(seq 50); do
+            [[ "$(rexpr "$sock" 'v:vim_did_enter')" == 1 ]] && break
+            sleep 0.1
+        done
+        check "$label runs at nice -10" "$(rexpr "$sock" 'luaeval("vim.uv.os_getpriority(0)")')" -10
+        check "$label spawns children at nice 0" "$(rexpr "$sock" 'trim(system(["nice"]))')" 0
+    else
+        echo "  skip  $label priority: no permission for nice -10"
+    fi
+}
+
 # --- server A: pinned agent sock, sockets dir laid out like `nt` does -------
 home_a="$tmp/a"
 mkdir -p "$home_a/.ssh"
@@ -184,6 +200,7 @@ EOF
         sleep 0.1
     done
     check ":restart quit goes through despite the busy terminal" "$dead" "1"
+    check_server_priority "$sock_r" ":restart replacement"
     log_r="$home_r/state/nvim/killed-jobs.txt"
     if [[ -f "$log_r" ]] && grep -q "sleep" "$log_r"; then
         ok ":restart kill still logged to killed-jobs.txt"
@@ -267,6 +284,7 @@ rlua "$sock_d" "$tmp/restart-e.lua"
 for _ in $(seq 200); do [[ -s "$tmp/restart-result" ]] && break; sleep 0.1; done
 check "restart_other reports success" "$(cat "$tmp/restart-result" 2>/dev/null)" "ok"
 check "restarted server is reachable" "$(rexpr "$sock_e" 1)" "1"
+check_server_priority "$sock_e" "RestartAll replacement"
 # the source arrives as an rpcnotify -- give the fresh server a beat
 layout=""
 for _ in $(seq 50); do
@@ -403,6 +421,7 @@ EOF
     hash_name='^[0-9a-f]{24}\.sock$'
     check "a long project has a hash socket" "$([[ ${address##*/} =~ $hash_name ]] && echo yes)" yes
     check "the server starts in the long project" "$(rexpr "$address" 'getcwd()')" "$project"
+    check_server_priority "$address" "nt server"
     check "concurrent launches start one process" "$(cat "$tmp/started-projects")" "$project"
     second_address="$("${launch[@]}" "$other")"
     check "a short project has a hash socket" "$([[ ${second_address##*/} =~ $hash_name ]] && echo yes)" yes

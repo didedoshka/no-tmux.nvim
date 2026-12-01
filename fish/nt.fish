@@ -38,7 +38,7 @@ function nt --description "attach to the project nvim server, starting it if nee
         set -l quoted (string replace -a "'" "''" -- "$sock")
         nvim --server $NVIM --remote-expr "execute('connect ' .. fnameescape('$quoted'))" >/dev/null
     else
-        nvim --server $sock --remote-ui
+        nice -n -10 nvim --server $sock --remote-ui
     end
 end
 

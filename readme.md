@@ -10,6 +10,8 @@ The client renders grids and forwards input — it does not load config or plugi
 LSP and terminal jobs all live in the server. One server per project: a crash costs one
 project, `:Restart` is per-project, hopping is cheap.
 
+On Linux, `nt` boosts the server and remote UI when the account permits nice -10. Each server sets reset-on-fork with `chrt` before raising its priority, so LSP servers, terminal shells and other children start at nice 0.
+
 Requires an nvim with `:detach` / `:connect` / `:restart` (v0.13.0-dev on this box); the
 commands are existence-gated, so older builds simply get none of them. fzf-lua is optional
 (`:FzfConnect` only); liter integration activates only when liter is already loaded.
